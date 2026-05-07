@@ -4,7 +4,7 @@ import re
 import string
 import time
 from enum import Enum
-from typing import Any, Dict, Iterator, List, Optional, Tuple, cast
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Union, cast
 
 import bs4
 import requests
@@ -90,6 +90,10 @@ class Url:
         cleaned_string = "".join(path.split("//")[1])
         if "/" in cleaned_string:
             cleaned_string = "".join(cleaned_string).split("/")[0]
+
+        # Handle localhost case
+        if cleaned_string.startswith("localhost"):
+            return "local"
 
         if "." not in cleaned_string:
             raise ValueError(f"Could not guess the TLD of {path}, cleaned string {cleaned_string}")
@@ -250,6 +254,10 @@ class FindingsManager:
         if path == "/":
             return False
 
+        # Allow localhost URLs
+        if path.startswith("http://localhost") or path.startswith("https://localhost"):
+            return True
+
         validated = validators.url(path)  # type: ignore
         if validated is True:
             return validated
@@ -306,7 +314,7 @@ class Spiderer:
         excluded_extensions: Optional[List[str]] = None,
         excluded_status_code: Optional[List[int]] = None,
         remove_external: bool = False,
-        cookies: Optional[Dict[str, str]] = None,
+        cookies: Optional[str] = None,
         data: Optional[Dict[str, str]] = None,
         headers: Optional[Dict[str, str]] = None,
     ) -> None:
@@ -334,13 +342,60 @@ class Spiderer:
         self.excluded_status_code: Optional[List[int]] = excluded_status_code
         self.remove_external: bool = remove_external
 
-        self.cookies: Optional[Dict[str, str]] = cookies
-        self.data: Optional[Dict[str, str]] = data
-        self.headers: Optional[Dict[str, str]] = headers
+        self.cookies: Optional[str] = cookies
+        self.data: Optional[str] = data
+        self.headers: Optional[str] = headers
 
     @property
     def initial_full_domain(self) -> str:
         return self.initial_link.url.domain
+
+    def _parse_cookies_string(self, cookies_str: Optional[str]) -> Optional[Dict[str, str]]:
+        """Convert a cookie string to a dictionary for requests library"""
+        if not cookies_str or not cookies_str.strip():
+            return None
+        
+        cookies_dict = {}
+        cookie_pairs = cookies_str.split(';')
+        for pair in cookie_pairs:
+            pair = pair.strip()
+            if '=' in pair:
+                key, value = pair.split('=', 1)
+                cookies_dict[key.strip()] = value.strip()
+        
+        return cookies_dict if cookies_dict else None
+    
+    def _parse_data_string(self, data_str: Optional[str]) -> Optional[Dict[str, str]]:
+        """Convert a data string to a dictionary for requests library"""
+        if not data_str or not data_str.strip():
+            return None
+        
+        # Simple key=value parsing for data
+        data_dict = {}
+        data_pairs = data_str.split('&')
+        for pair in data_pairs:
+            pair = pair.strip()
+            if '=' in pair:
+                key, value = pair.split('=', 1)
+                data_dict[key.strip()] = value.strip()
+        
+        return data_dict if data_dict else None
+    
+    def _parse_headers_string(self, headers_str: Optional[str]) -> Optional[Dict[str, str]]:
+        """Convert a headers string to a dictionary for requests library"""
+        if not headers_str or not headers_str.strip():
+            return None
+        
+        # Simple key:value parsing for headers
+        headers_dict = {}
+        header_lines = headers_str.split('\n')
+        for line in header_lines:
+            line = line.strip()
+            if ':' in line:
+                key, value = line.split(':', 1)
+                headers_dict[key.strip()] = value.strip()
+        
+        return headers_dict if headers_dict else None
 
     def scrap(self) -> ScrapResult:
         start_timestamp = time.time()
@@ -403,15 +458,30 @@ class Spiderer:
 
         Logger.info(f"Parsing: {scrapped_finding}")
         try:
-            response: requests.Response = self.session.get(
-                scrapped_finding.url.path,
-                verify=False,
-                timeout=self.timeout,
-                allow_redirects=True,
-                cookies=self.cookies,
-                data=self.data,
-                headers=self.headers,
-            )
+            parsed_cookies = self._parse_cookies_string(self.cookies)
+            parsed_data = self._parse_data_string(self.data)
+            parsed_headers = self._parse_headers_string(self.headers)
+            
+            Logger.debug(f"Parsed cookies: {parsed_cookies}")
+            Logger.debug(f"Parsed data: {parsed_data}")
+            Logger.debug(f"Parsed headers: {parsed_headers}")
+            
+            try:
+                response: requests.Response = self.session.get(
+                    scrapped_finding.url.path,
+                    verify=False,
+                    timeout=self.timeout,
+                    allow_redirects=True,
+                    cookies=parsed_cookies,
+                    data=parsed_data,
+                    headers=parsed_headers,
+                )
+            except Exception as e:
+                Logger.error(f"Error in session.get: {e}")
+                Logger.error(f"Cookies type: {type(parsed_cookies)}")
+                Logger.error(f"Data type: {type(parsed_data)}")
+                Logger.error(f"Headers type: {type(parsed_headers)}")
+                raise
         except Exception as e:
             Logger.error(f"The target is not accessible: {e}")
             return []
@@ -628,22 +698,11 @@ def parse_arguments(parser: argparse.ArgumentParser):
     excluded_status_code: Optional[List[int]] = args.excluded_status_code
     remove_external: bool = args.remove_external
 
-    try:
-        cookies = json.loads(args.cookies)
-    except json.JSONDecodeError:
-        Logger.error("Could not parse the cookies provided. Please provide a valid JSON.")
-        return
-    try:
-        data = json.loads(args.data)
-    except json.JSONDecodeError:
-        Logger.error("Could not parse the data provided. Please provide a valid JSON.")
-        return
-
-    try:
-        headers = json.loads(args.headers)
-    except json.JSONDecodeError:
-        Logger.error("Could not parse the headers provided. Please provide a valid JSON.")
-        return
+    # Handle cookies as string
+    cookies = args.cookies if args.cookies and args.cookies.strip() else None
+    # Handle data and headers as strings
+    data = args.data if args.data and args.data.strip() else None
+    headers = args.headers if args.headers and args.headers.strip() else None
 
     scrap_result = Spiderer(
         target,
