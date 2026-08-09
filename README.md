@@ -1,3 +1,5 @@
+
+
 # Spiderer
 ## Description
 Spiderer is a tool based on the A* algorithm that crawls a website and returns all URLs found within all acccessible pages. 
@@ -46,10 +48,10 @@ python spiderer.py https://example.com --allowed-extensions css js --allowed-sta
 ```
 
 ### Cookies
-You can provide cookies to requests using the --cookies option.
+You can provide cookies to requests using the --cookies option. The format should be `key=value;key2=value2`.
 
 ```
-python spiderer.py https://example.com --cookies '{"cookie1": "value1", "cookie2": "value2"}'
+python spiderer.py https://example.com --cookies 'cookie1=value1;cookie2=value2'
 ```
 
 ### Headers
